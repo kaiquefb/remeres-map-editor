@@ -33,6 +33,9 @@ EVT_BUTTON(PALETTE_ZONES_ADD_ZONE, ZonesPalettePanel::OnClickAddZone)
 EVT_BUTTON(PALETTE_ZONES_REMOVE_ZONE, ZonesPalettePanel::OnClickRemoveZone)
 EVT_BUTTON(PALETTE_ZONES_IMPORT_ZONE, ZonesPalettePanel::OnClickImportZone)
 EVT_BUTTON(PALETTE_ZONES_EXPORT_ZONE, ZonesPalettePanel::OnClickExportZone)
+EVT_CHOICE(PALETTE_ZONES_FILTER, ZonesPalettePanel::OnChangeFilter)
+EVT_CHOICE(PALETTE_ZONES_TYPE, ZonesPalettePanel::OnChangeType)
+EVT_BUTTON(PALETTE_ZONES_PAINT, ZonesPalettePanel::OnClickPaint)
 
 EVT_LIST_BEGIN_LABEL_EDIT(PALETTE_ZONES_LISTBOX, ZonesPalettePanel::OnBeginEditZoneLabel)
 EVT_LIST_END_LABEL_EDIT(PALETTE_ZONES_LISTBOX, ZonesPalettePanel::OnEditZoneLabel)
@@ -43,11 +46,43 @@ END_EVENT_TABLE()
 ZonesPalettePanel::ZonesPalettePanel(wxWindow* parent, wxWindowID id) :
 	PalettePanel(parent, id),
 	map(nullptr) {
+	wxSizer* topsizer = newd wxBoxSizer(wxVERTICAL);
 	wxSizer* sidesizer = newd wxStaticBoxSizer(wxVERTICAL, this, "Zones");
 
+	wxArrayString typeLabels;
+	for (const ZoneType &type : ZONE_TYPES) {
+		typeLabels.Add(type.label);
+	}
+	wxArrayString filterLabels = typeLabels;
+	filterLabels.Insert("All zones", 0);
+
+	filter_choice = newd wxChoice(this, PALETTE_ZONES_FILTER, wxDefaultPosition, wxDefaultSize, filterLabels);
+	filter_choice->SetSelection(0);
+	filter_choice->SetToolTip("Zones shown in the list. A new zone gets the type chosen here.");
+	sidesizer->Add(filter_choice, 0, wxEXPAND);
+
 	zone_list = newd wxListCtrl(this, PALETTE_ZONES_LISTBOX, wxDefaultPosition, wxDefaultSize, wxLC_REPORT | wxLC_SINGLE_SEL | wxLC_EDIT_LABELS | wxLC_NO_HEADER);
-	zone_list->InsertColumn(0, "UNNAMED", wxLIST_FORMAT_LEFT, 200);
+	zone_list->InsertColumn(0, "UNNAMED", wxLIST_FORMAT_LEFT, 130);
+	zone_list->InsertColumn(1, "TYPE", wxLIST_FORMAT_LEFT, 90);
+	zone_list->Bind(wxEVT_SIZE, [this](wxSizeEvent &event) {
+		// The name takes the room that the type leaves
+		zone_list->SetColumnWidth(0, std::max(60, zone_list->GetClientSize().GetWidth() - zone_list->GetColumnWidth(1)));
+		event.Skip();
+	});
 	sidesizer->Add(zone_list, 1, wxEXPAND);
+
+	wxSizer* type_sizer = newd wxBoxSizer(wxHORIZONTAL);
+	type_sizer->Add(newd wxStaticText(this, wxID_ANY, "Type:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 5);
+	type_choice = newd wxChoice(this, PALETTE_ZONES_TYPE, wxDefaultPosition, wxDefaultSize, typeLabels);
+	type_choice->SetToolTip("What the selected zone is for.");
+	type_choice->Enable(false);
+	type_sizer->Add(type_choice, 1, wxEXPAND);
+	sidesizer->Add(type_sizer, 0, wxEXPAND | wxTOP | wxBOTTOM, 2);
+
+	paint_button = newd wxButton(this, PALETTE_ZONES_PAINT, "Paint selected zone");
+	paint_button->SetToolTip("Draw the selected zone on the map. Hold Shift and drag to fill an area, hold Ctrl to erase.");
+	paint_button->Enable(false);
+	sidesizer->Add(paint_button, 0, wxEXPAND | wxBOTTOM, 2);
 
 	wxSizer* top_button_sizer = newd wxBoxSizer(wxHORIZONTAL);
 	top_button_sizer->Add(add_zone_button = newd wxButton(this, PALETTE_ZONES_ADD_ZONE, "Add", wxDefaultPosition, wxSize(50, -1)), 1, wxEXPAND);
@@ -59,7 +94,9 @@ ZonesPalettePanel::ZonesPalettePanel(wxWindow* parent, wxWindowID id) :
 	bottom_button_sizer->Add(export_zone_button = newd wxButton(this, PALETTE_ZONES_EXPORT_ZONE, "Export", wxDefaultPosition, wxSize(70, -1)), 1, wxEXPAND);
 	sidesizer->Add(bottom_button_sizer, 0, wxEXPAND);
 
-	SetSizerAndFit(sidesizer);
+	topsizer->Add(sidesizer, 1, wxEXPAND);
+
+	SetSizerAndFit(topsizer);
 }
 
 ZonesPalettePanel::~ZonesPalettePanel() {
@@ -68,13 +105,83 @@ ZonesPalettePanel::~ZonesPalettePanel() {
 
 void ZonesPalettePanel::OnSwitchIn() {
 	PalettePanel::OnSwitchIn();
+	// The brush sizes only get their buttons now, so the page has to make room for them
+	CallAfter([this]() { Layout(); });
 }
 
 void ZonesPalettePanel::OnSwitchOut() {
 	PalettePanel::OnSwitchOut();
 }
 
+std::string ZonesPalettePanel::GetSelectedZone() const {
+	const long item = zone_list->GetNextItem(-1, wxLIST_NEXT_ALL, wxLIST_STATE_SELECTED);
+	return item == -1 ? std::string() : nstr(zone_list->GetItemText(item));
+}
+
+bool ZonesPalettePanel::IsListed(unsigned int zoneId) const {
+	const int filter = filter_choice->GetSelection();
+	return filter <= 0 || map->zones.getType(zoneId) == ZONE_TYPES[filter - 1].key;
+}
+
+void ZonesPalettePanel::ShowType(long item, unsigned int zoneId) {
+	const std::string &type = map->zones.getType(zoneId);
+	const int index = findZoneType(type);
+	zone_list->SetItem(item, 1, index == -1 ? wxstr(type) : wxString(ZONE_TYPES[index].label));
+}
+
+void ZonesPalettePanel::SelectType(unsigned int zoneId) {
+	type_choice->Enable(zoneId != 0);
+	paint_button->Enable(zoneId != 0);
+	type_choice->SetSelection(zoneId == 0 ? wxNOT_FOUND : findZoneType(map->zones.getType(zoneId)));
+}
+
+void ZonesPalettePanel::SelectZoneBrush() {
+	const std::string name = GetSelectedZone();
+	if (!map || name.empty()) {
+		return;
+	}
+	g_gui.ActivatePalette(GetParentPalette());
+	g_gui.SelectBrush();
+	g_gui.SetStatusText("Painting zone \"" + name + "\". Shift and drag fills an area, Ctrl erases.");
+}
+
+void ZonesPalettePanel::OnClickPaint(wxCommandEvent &WXUNUSED(event)) {
+	SelectZoneBrush();
+}
+
+void ZonesPalettePanel::OnChangeFilter(wxCommandEvent &WXUNUSED(event)) {
+	OnUpdate();
+	g_gui.zone_brush->setZone(map ? map->zones.getZoneID(GetSelectedZone()) : 0);
+	g_gui.RefreshView();
+}
+
+void ZonesPalettePanel::OnChangeType(wxCommandEvent &event) {
+	const std::string name = GetSelectedZone();
+	if (!map || name.empty() || event.GetSelection() == wxNOT_FOUND) {
+		return;
+	}
+
+	const unsigned int zoneId = map->zones.getZoneID(name);
+	const std::string type(ZONE_TYPES[event.GetSelection()].key);
+	if (zoneId == 0 || map->zones.getType(zoneId) == type) {
+		return;
+	}
+	map->zones.setType(zoneId, type);
+	map->markChanged();
+
+	if (!IsListed(zoneId)) {
+		// Follow the zone instead of letting it vanish from the list
+		filter_choice->SetSelection(event.GetSelection() + 1);
+	}
+	OnUpdate();
+	refresh_timer.Start(300, true);
+	g_gui.RefreshView();
+}
+
 void ZonesPalettePanel::SetMap(Map* m) {
+	if (m != map) {
+		zone_list->DeleteAllItems();
+	}
 	map = m;
 	this->Enable(m && m->getVersion().otbm >= MAP_OTBM_3);
 }
@@ -110,13 +217,15 @@ wxString ZonesPalettePanel::GetName() const {
 
 void ZonesPalettePanel::OnUpdate() {
 	if (wxTextCtrl* tc = zone_list->GetEditControl()) {
-		std::string name = nstr(tc->GetValue());
-		if (map->zones.hasZone(name)) {
-			map->zones.removeZone(name);
-			map->cleanDeletedZones();
+		// Only drops a zone that was never named. Any other text is the name of a real zone.
+		if (map && tc->GetValue().empty()) {
+			map->zones.removeZone("");
 		}
 	}
+	const std::string selected = GetSelectedZone();
+	updating = true;
 	zone_list->DeleteAllItems();
+	SelectType(0);
 
 	if (!map) {
 		zone_list->Enable(false);
@@ -134,13 +243,25 @@ void ZonesPalettePanel::OnUpdate() {
 		Zones &zones = map->zones;
 
 		for (ZoneMap::const_iterator iter = zones.begin(); iter != zones.end(); ++iter) {
-			zone_list->InsertItem(0, wxstr(iter->first));
+			if (!IsListed(iter->second)) {
+				continue;
+			}
+			const long item = zone_list->InsertItem(0, wxstr(iter->first));
+			ShowType(item, iter->second);
+		}
+
+		const long item = selected.empty() ? -1 : zone_list->FindItem(-1, wxstr(selected));
+		if (item != -1) {
+			zone_list->SetItemState(item, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
+			zone_list->EnsureVisible(item);
+			SelectType(zones.getZoneID(selected));
 		}
 	}
+	updating = false;
 }
 
 void ZonesPalettePanel::OnClickZone(wxListEvent &event) {
-	if (!map) {
+	if (!map || updating) {
 		return;
 	}
 
@@ -148,6 +269,8 @@ void ZonesPalettePanel::OnClickZone(wxListEvent &event) {
 	if (map->zones.hasZone(name)) {
 		auto zoneId = map->zones.getZoneID(name);
 		g_gui.zone_brush->setZone(zoneId);
+		SelectType(zoneId);
+		SelectZoneBrush();
 	}
 }
 
@@ -179,6 +302,10 @@ void ZonesPalettePanel::OnEditZoneLabel(wxListEvent &event) {
 
 	if (name == "") {
 		map->zones.removeZone(oldName);
+		if (!oldName.empty()) {
+			map->cleanDeletedZones();
+			map->markChanged();
+		}
 		g_gui.RefreshPalettes();
 	} else {
 		if (name == oldName) {
@@ -193,11 +320,15 @@ void ZonesPalettePanel::OnEditZoneLabel(wxListEvent &event) {
 					g_gui.RefreshPalettes();
 				}
 			} else {
-				map->zones.removeZone(oldName);
-				map->zones.addZone(name);
+				if (!map->zones.renameZone(oldName, name)) {
+					map->zones.addZone(name);
+				}
 				map->markChanged();
 				auto zoneId = map->zones.getZoneID(name);
 				g_gui.zone_brush->setZone(zoneId);
+				SelectType(zoneId);
+				// The list only shows the new name after this event
+				CallAfter([this]() { SelectZoneBrush(); });
 
 				// Refresh other palettes
 				refresh_timer.Start(300, true);
@@ -213,7 +344,13 @@ void ZonesPalettePanel::OnEditZoneLabel(wxListEvent &event) {
 void ZonesPalettePanel::OnClickAddZone(wxCommandEvent &event) {
 	if (map) {
 		if (map->zones.addZone("")) {
+			const unsigned int zoneId = map->zones.getZoneID("");
+			if (const int filter = filter_choice->GetSelection(); filter > 0) {
+				map->zones.setType(zoneId, std::string(ZONE_TYPES[filter - 1].key));
+			}
 			long i = zone_list->InsertItem(0, "");
+			ShowType(i, zoneId);
+			zone_list->SetItemState(i, wxLIST_STATE_SELECTED, wxLIST_STATE_SELECTED);
 			zone_list->EditLabel(i);
 		} else {
 			long i = zone_list->FindItem(-1, "");
@@ -233,6 +370,9 @@ void ZonesPalettePanel::OnClickRemoveZone(wxCommandEvent &event) {
 	if (item != -1) {
 		std::string name = nstr(zone_list->GetItemText(item));
 		if (map->zones.hasZone(name)) {
+			if (!name.empty() && g_gui.PopupDialog(this, "Remove zone", "Remove the zone \"" + wxstr(name) + "\" and clear its painted tiles? This cannot be undone.", wxYES | wxNO) != wxID_YES) {
+				return;
+			}
 			map->zones.removeZone(name);
 			map->cleanDeletedZones();
 			map->markChanged();
@@ -270,6 +410,9 @@ void ZonesPalettePanel::OnClickExportZone(wxCommandEvent &event) {
 		pugi::xml_node zone_node = zones_node.append_child("zone");
 		zone_node.append_attribute("name").set_value(name.c_str());
 		zone_node.append_attribute("id").set_value(id);
+		if (const std::string &type = map->zones.getType(id); !type.empty()) {
+			zone_node.append_attribute("type").set_value(type.c_str());
+		}
 		for (const auto &pos : zone_positions[id]) {
 			pugi::xml_node pos_node = zone_node.append_child("position");
 			pos_node.append_attribute("x").set_value(pos.x);
@@ -301,15 +444,16 @@ void ZonesPalettePanel::OnClickImportZone(wxCommandEvent &event) {
 		return;
 	}
 	int imported = 0;
+	int skipped = 0;
+	int invalidTiles = 0;
 	for (pugi::xml_node zone_node : doc.child("zones").children("zone")) {
 		std::string name = zone_node.attribute("name").as_string();
 		unsigned int id = zone_node.attribute("id").as_uint();
-		if (map->zones.hasZone(name) || map->zones.hasZone(id)) {
+		if (id == 0 || !map->zones.addZone(name, id)) {
+			++skipped;
 			continue;
 		}
-		if (!map->zones.addZone(name, id)) {
-			continue;
-		}
+		map->zones.setType(id, zone_node.attribute("type").as_string());
 		imported++;
 		for (pugi::xml_node pos_node : zone_node.children("position")) {
 			int x = pos_node.attribute("x").as_int();
@@ -318,7 +462,7 @@ void ZonesPalettePanel::OnClickImportZone(wxCommandEvent &event) {
 			Position pos(x, y, z);
 			Tile* tile = map->getTile(pos);
 			if (!tile || !tile->hasGround()) {
-				g_gui.SetStatusText("Warning: Invalid tile at (" + std::to_string(x) + "," + std::to_string(y) + "," + std::to_string(z) + ") for zone '" + name + "'.");
+				++invalidTiles;
 				continue;
 			}
 			tile->addZone(id);
@@ -328,5 +472,8 @@ void ZonesPalettePanel::OnClickImportZone(wxCommandEvent &event) {
 		map->markChanged();
 	}
 	g_gui.RefreshPalettes();
-	g_gui.SetStatusText("Imported " + std::to_string(imported) + " zones successfully.");
+	g_gui.SetStatusText("Imported " + std::to_string(imported) + " zones.");
+	if (skipped > 0 || invalidTiles > 0) {
+		g_gui.PopupDialog(this, "Import Zones", wxString::Format("Imported %d zones.\n%d were skipped because the map already has a zone with the same name or id.\n%d tiles were skipped because the map has no ground there.", imported, skipped, invalidTiles), wxOK);
+	}
 }

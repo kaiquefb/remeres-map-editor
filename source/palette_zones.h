@@ -57,11 +57,27 @@ public:
 	void OnClickRemoveZone(wxCommandEvent &event);
 	void OnClickImportZone(wxCommandEvent &event);
 	void OnClickExportZone(wxCommandEvent &event);
+	void OnChangeFilter(wxCommandEvent &event);
+	void OnChangeType(wxCommandEvent &event);
+	void OnClickPaint(wxCommandEvent &event);
 
 	void SetMap(Map* map);
 
 protected:
+	// Name of the zone selected in the list, or an empty string
+	std::string GetSelectedZone() const;
+	bool IsListed(unsigned int zoneId) const;
+	void ShowType(long item, unsigned int zoneId);
+	void SelectType(unsigned int zoneId);
+	// Makes the selected zone the brush that draws on the map
+	void SelectZoneBrush();
+
 	Map* map;
+	wxChoice* filter_choice;
+	wxChoice* type_choice;
+	wxButton* paint_button;
+	// The list is being filled, so a selection does not come from a click
+	bool updating = false;
 	wxListCtrl* zone_list;
 	wxButton* add_zone_button;
 	wxButton* remove_zone_button;

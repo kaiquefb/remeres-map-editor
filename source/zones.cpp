@@ -20,6 +20,15 @@
 #include "zones.h"
 #include "map.h"
 
+int findZoneType(std::string_view key) {
+	for (size_t i = 0; i < ZONE_TYPES.size(); ++i) {
+		if (ZONE_TYPES[i].key == key) {
+			return static_cast<int>(i);
+		}
+	}
+	return -1;
+}
+
 Zones::~Zones() {
 	zones.clear();
 }
@@ -52,8 +61,51 @@ void Zones::removeZone(const std::string &name) {
 	if (!hasZone(name)) {
 		return;
 	}
+	types.erase(zones[name]);
 	used_ids.erase(zones[name]);
 	zones.erase(name);
+}
+
+bool Zones::renameZone(const std::string &oldName, const std::string &newName) {
+	auto it = zones.find(oldName);
+	if (it == zones.end() || hasZone(newName)) {
+		return false;
+	}
+	const unsigned int id = it->second;
+	zones.erase(it);
+	zones.emplace(newName, id);
+	return true;
+}
+
+int Zones::nameUnlistedZones() {
+	int named = 0;
+	for (const unsigned int id : painted_ids) {
+		if (id == 0 || hasZone(id)) {
+			continue;
+		}
+		std::string name = "Unnamed zone " + std::to_string(id);
+		while (hasZone(name)) {
+			name += "'";
+		}
+		addZone(name, id);
+		++named;
+	}
+	painted_ids.clear();
+	return named;
+}
+
+const std::string &Zones::getType(unsigned int id) const {
+	static const std::string common;
+	auto it = types.find(id);
+	return it == types.end() ? common : it->second;
+}
+
+void Zones::setType(unsigned int id, const std::string &type) {
+	if (type.empty() || !hasZone(id)) {
+		types.erase(id);
+	} else {
+		types[id] = type;
+	}
 }
 
 unsigned int Zones::generateID() {

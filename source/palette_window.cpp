@@ -145,6 +145,9 @@ PalettePanel* PaletteWindow::CreateWaypointPalette(wxWindow* parent, const Tiles
 
 PalettePanel* PaletteWindow::CreateZonesPalette(wxWindow* parent, const TilesetContainer &tilesets) {
 	const auto panel = newd ZonesPalettePanel(parent);
+
+	AddBrushSizePanel(panel, Config::USE_LARGE_HOUSE_SIZEBAR);
+
 	return panel;
 }
 

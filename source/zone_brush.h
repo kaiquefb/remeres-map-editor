@@ -54,7 +54,7 @@ public:
 	}
 
 protected:
-	unsigned int zoneId;
+	unsigned int zoneId = 0;
 };
 
 #endif

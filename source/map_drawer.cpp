@@ -268,6 +268,8 @@ void MapDrawer::Draw() {
 		if (options.show_lights) {
 			light_drawer->draw(start_x, start_y, end_x, end_y, view_scroll_x, view_scroll_y, renderer.get());
 		}
+		// After the light, which would darken the lines
+		DrawZoneOutlines();
 		renderer->flush();
 
 		renderer->endFBO();
@@ -351,6 +353,9 @@ void MapDrawer::DrawMap() {
 
 	bool only_colors = options.isOnlyColors();
 	bool tile_indicators = options.isTileIndicators();
+	// Farther out the lines would cover the map
+	const bool zone_outlines = options.show_special_tiles && zoom <= 10.f;
+	zoneOutlines.clear();
 
 	for (int map_z = start_z; map_z >= superend_z; map_z--) {
 		if (options.show_shade) {
@@ -380,6 +385,9 @@ void MapDrawer::DrawMap() {
 							for (int map_y = 0; map_y < 4; ++map_y) {
 								TileLocation* location = nd->getTile(map_x, map_y, map_z);
 								DrawTile(location);
+								if (zone_outlines && map_z == floor) {
+									CollectZoneOutline(location);
+								}
 								// draw light, but only if not zoomed too far
 								if (location && options.show_lights && zoom <= 10) {
 									AddLight(location);
@@ -417,6 +425,56 @@ void MapDrawer::DrawMap() {
 		--start_y;
 		++end_x;
 		++end_y;
+	}
+}
+
+void MapDrawer::CollectZoneOutline(TileLocation* location) {
+	const Tile* tile = location ? location->get() : nullptr;
+	if (!tile || !tile->hasZone()) {
+		return;
+	}
+
+	const Position &position = location->getPosition();
+	int draw_x, draw_y;
+	getDrawPosition(position, draw_x, draw_y);
+	const auto left = static_cast<float>(draw_x);
+	const auto top = static_cast<float>(draw_y);
+	const float right = left + rme::TileSize;
+	const float bottom = top + rme::TileSize;
+
+	const Map &map = editor.getMap();
+	const Tile* north = map.getTile(position.x, position.y - 1, position.z);
+	const Tile* south = map.getTile(position.x, position.y + 1, position.z);
+	const Tile* west = map.getTile(position.x - 1, position.y, position.z);
+	const Tile* east = map.getTile(position.x + 1, position.y, position.z);
+
+	for (const unsigned int zoneId : tile->zones) {
+		std::vector<float> &lines = zoneOutlines[zoneId];
+		if (!north || !north->hasZone(zoneId)) {
+			lines.insert(lines.end(), { left, top, right, top });
+		}
+		if (!south || !south->hasZone(zoneId)) {
+			lines.insert(lines.end(), { left, bottom, right, bottom });
+		}
+		if (!west || !west->hasZone(zoneId)) {
+			lines.insert(lines.end(), { left, top, left, bottom });
+		}
+		if (!east || !east->hasZone(zoneId)) {
+			lines.insert(lines.end(), { right, top, right, bottom });
+		}
+	}
+}
+
+void MapDrawer::DrawZoneOutlines() {
+	const Zones &zones = editor.getMap().zones;
+	const unsigned int selected = g_gui.zone_brush->getZone();
+	const float width = std::max(zoom, 1.0f) * 2.0f;
+
+	for (const auto &[zoneId, lines] : zoneOutlines) {
+		const int index = findZoneType(zones.getType(zoneId));
+		const ZoneType &type = ZONE_TYPES[index == -1 ? 0 : index];
+		const bool active = zoneId == selected;
+		renderer->drawLines(lines.data(), static_cast<int>(lines.size() / 4), type.red, type.green, type.blue, active ? 255 : 160, active ? width * 1.5f : width);
 	}
 }
 

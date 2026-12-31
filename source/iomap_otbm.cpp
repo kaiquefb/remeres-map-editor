@@ -4998,6 +4998,9 @@ bool IOMapOTBM::loadMap(Map &map, const FileName &filename) {
 		warning("Failed to load zones.");
 		useDefaultName(map.zonefile, "-zones.xml");
 	}
+	if (const int named = map.zones.nameUnlistedZones(); named > 0) {
+		warning("Painted zones without a name in the zone file: %d. They are listed as unnamed in the Zone Palette.", named);
+	}
 	if (!loadSpawnsMonster(map, filename)) {
 		warning("Failed to load monsters spawns.");
 		useDefaultName(map.spawnmonsterfile, "-monster.xml");
@@ -5260,6 +5263,7 @@ bool IOMapOTBM::loadMap(Map &map, NodeFileReadHandle &f) {
 									continue;
 								}
 								tile->addZone(zone_id);
+								map.zones.addPaintedId(zone_id);
 							}
 						} else {
 							warning("Unknown type of tile child node");
@@ -5690,7 +5694,9 @@ bool IOMapOTBM::loadZones(Map &map, pugi::xml_document &doc) {
 
 		std::string name = zoneNode.attribute("name").as_string();
 		unsigned int id = zoneNode.attribute("zoneid").as_uint();
-		map.zones.addZone(name, id);
+		if (map.zones.addZone(name, id)) {
+			map.zones.setType(id, zoneNode.attribute("type").as_string());
+		}
 	}
 	return true;
 }
@@ -7199,6 +7205,9 @@ bool IOMapOTBM::saveZones(Map &map, pugi::xml_document &doc) {
 
 		zoneNode.append_attribute("name") = name.c_str();
 		zoneNode.append_attribute("zoneid") = id;
+		if (const std::string &type = map.zones.getType(id); !type.empty()) {
+			zoneNode.append_attribute("type") = type.c_str();
+		}
 	}
 	return true;
 }
